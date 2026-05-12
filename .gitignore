@@ -1,21 +1,16 @@
 # Xcode user/session
 xcuserdata/
 .swiftpm/xcode/xcshareddata/
-.codexbar/config.json
 *.env
+!version.env
 *.local
 
 # Build products
 .build/
 DerivedData
 
-# Bundles / artifacts
-# Main app bundle (any variation)
-CodexBar.app/
-CodexBar *.app/
-CodexBar_*.app/
-Codexbar.app/
-# Release artifacts
+# App bundles / artifacts
+AIPlansBar.app/
 *.ipa
 *.dSYM*
 *.zip
@@ -24,19 +19,13 @@ Codexbar.app/
 *.pkg
 *.tar.gz
 *.tgz
-Icon.iconset
 debug_*.swift
 
 # Misc
 .DS_Store
 .vscode/
-.codex/environments/
-.swiftpm-cache/
 
-# Debug/analysis docs
-docs/*-analysis.md
-docs/.astro/
-
-# Swift Package Manager metadata (leave sources tracked)
-# Packages/
-# Package.resolved
+# Agent metadata
+.agents/
+.claude/
+skills-lock.json

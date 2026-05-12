@@ -1,0 +1,24 @@
+/* English localization for AIPlansBar */
+
+/* Card */
+"Loading usage…" = "Loading usage…";
+"Refresh now" = "Refresh now";
+"Settings…" = "Settings…";
+"Quit" = "Quit";
+
+/* Preferences — General */
+"General" = "General";
+"Launch at login" = "Launch at login";
+"Refresh" = "Refresh";
+
+/* Preferences — Login */
+"Login is handled by the CLI. Open Terminal and run %@, then click Refresh." = "Login is handled by the CLI. Open Terminal and run %@, then click Refresh.";
+"Open Terminal & login" = "Open Terminal & login";
+"Signed in" = "Signed in";
+"Not signed in" = "Not signed in";
+
+/* Refresh frequency */
+"Every minute" = "Every minute";
+"Every 5 minutes" = "Every 5 minutes";
+"Every 15 minutes" = "Every 15 minutes";
+"Every 30 minutes" = "Every 30 minutes";
