@@ -99,11 +99,9 @@ final class StatusItemController: NSObject {
     }
 
     private func refreshLabel() {
-        let nextTitle: String = if let percent = self.usageStore.weeklyPercent(for: self.provider) {
-            " \(Int(percent.rounded()))%"
-        } else {
-            " —"
-        }
+        let nextTitle = UsageStore.formatMenubarTitle(
+            weeklyPercent: self.usageStore.weeklyPercent(for: self.provider),
+            availableResetCredits: self.usageStore.availableResetCreditsCount(for: self.provider))
         guard nextTitle != self.lastRenderedTitle, let button = self.statusItem.button else { return }
         self.lastRenderedTitle = nextTitle
         button.title = nextTitle

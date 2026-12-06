@@ -37,24 +37,45 @@ enum ClaudeOAuthUsageFetcher {
     private static let fallbackClaudeCodeVersion = "2.1.0"
 
     static func fetchUsage(accessToken: String) async throws -> OAuthUsageResponse {
-        guard let url = URL(string: baseURL + usagePath) else {
+        guard let url = URL(string: baseURL + usagePath + "?cedar_ember=1") else {
             throw ClaudeOAuthFetchError.invalidResponse
         }
+
+        let baseUserAgent = await Self.claudeCodeUserAgent()
+        let resetAwareUserAgent = baseUserAgent.replacingOccurrences(of: "claude-code/", with: "claude-cli/")
+            + " (external, cli)"
 
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 30
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // OAuth usage endpoint currently requires the beta header.
         request.setValue(Self.betaHeader, forHTTPHeaderField: "anthropic-beta")
-        request.setValue(await Self.claudeCodeUserAgent(), forHTTPHeaderField: "User-Agent")
+        request.setValue(resetAwareUserAgent, forHTTPHeaderField: "User-Agent")
 
         do {
-            let (data, response) = try await EphemeralURLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
+            var (data, response) = try await EphemeralURLSession.shared.data(for: request)
+            guard var http = response as? HTTPURLResponse else {
                 throw ClaudeOAuthFetchError.invalidResponse
+            }
+            if http.statusCode == 400
+                || (http.statusCode == 403 && !(String(data: data, encoding: .utf8)?.contains("user:profile") ?? false))
+            {
+                // Fall back to the plain usage endpoint if optional reset inventory query is rejected.
+                try Task.checkCancellation()
+                guard let fallbackURL = URL(string: self.baseURL + self.usagePath) else {
+                    throw ClaudeOAuthFetchError.invalidResponse
+                }
+                request.url = fallbackURL
+                request.setValue(baseUserAgent, forHTTPHeaderField: "User-Agent")
+                (data, response) = try await EphemeralURLSession.shared.data(for: request)
+                guard let retryHTTP = response as? HTTPURLResponse else {
+                    throw ClaudeOAuthFetchError.invalidResponse
+                }
+                http = retryHTTP
             }
             switch http.statusCode {
             case 200:
@@ -119,6 +140,7 @@ struct OAuthUsageResponse: Decodable {
     let sevenDayRoutinesSourceKey: String?
     let iguanaNecktie: OAuthUsageWindow?
     let extraUsage: OAuthExtraUsage?
+    let resetStatus: ClaudeLimitResetStatusResponse?
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: DynamicCodingKey.self)
@@ -151,6 +173,7 @@ struct OAuthUsageResponse: Decodable {
         self.sevenDayRoutinesSourceKey = routines.sourceKey
         self.iguanaNecktie = Self.decodeWindow(in: container, keys: ["iguana_necktie"])
         self.extraUsage = Self.decodeValue(in: container, keys: ["extra_usage"])
+        self.resetStatus = Self.decodeValue(in: container, keys: ["cedar_ember"])
     }
 
     private static func decodeWindow(
@@ -229,6 +252,111 @@ struct OAuthExtraUsage: Decodable {
         case usedCredits = "used_credits"
         case utilization
         case currency
+    }
+}
+
+/// Raw `cedar_ember` banked-resets block from Claude's OAuth usage response.
+/// Never decodes redemption handle IDs.
+struct ClaudeLimitResetStatusResponse: Decodable {
+    static let maximumResets = 50
+    static let maximumGrantRecords = 200
+
+    let eligible: Bool
+    let grants: [ClaudeLimitResetGrantResponse]
+
+    private enum CodingKeys: String, CodingKey {
+        case eligible
+        case grants
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.eligible = try container.decode(Bool.self, forKey: .eligible)
+        var records = try container.nestedUnkeyedContainer(forKey: .grants)
+        var grants: [ClaudeLimitResetGrantResponse] = []
+        while !records.isAtEnd {
+            guard records.currentIndex < Self.maximumGrantRecords else {
+                throw DecodingError.dataCorruptedError(
+                    forKey: .grants,
+                    in: container,
+                    debugDescription: "Too many reset grants")
+            }
+            if let grant = try records.decode(LossyGrant.self).grant {
+                grants.append(grant)
+            }
+        }
+        self.grants = grants
+    }
+
+    func snapshot(updatedAt: Date) -> ResetCreditsSnapshot? {
+        guard self.eligible else { return nil }
+        var expirations: [Date?] = []
+        for grant in self.grants where grant.isAvailable(at: updatedAt) {
+            guard grant.resetsLeft <= Self.maximumResets - expirations.count else { return nil }
+            expirations.append(contentsOf: repeatElement(grant.endsAt, count: grant.resetsLeft))
+        }
+        guard !expirations.isEmpty else { return nil }
+        return ResetCreditsSnapshot(expirations: expirations, updatedAt: updatedAt)
+    }
+
+    private struct LossyGrant: Decodable {
+        let grant: ClaudeLimitResetGrantResponse?
+
+        init(from decoder: Decoder) throws {
+            self.grant = try? ClaudeLimitResetGrantResponse(from: decoder)
+        }
+    }
+}
+
+struct ClaudeLimitResetGrantResponse: Decodable {
+    let resetsLeft: Int
+    let resetsTotal: Int?
+    let startsAt: Date?
+    let endsAt: Date?
+    let paused: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case resetsLeft = "resets_left"
+        case resetsTotal = "resets_total"
+        case startsAt = "starts_at"
+        case endsAt = "ends_at"
+        case paused
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.resetsLeft = try container.decode(Int.self, forKey: .resetsLeft)
+        self.resetsTotal = try container.decodeIfPresent(Int.self, forKey: .resetsTotal)
+        self.startsAt = try Self.decodeBound(container, forKey: .startsAt)
+        self.endsAt = try Self.decodeBound(container, forKey: .endsAt)
+        self.paused = try container.decode(Bool.self, forKey: .paused)
+        guard self.resetsLeft >= 0, self.resetsTotal.map({ $0 >= self.resetsLeft }) ?? true else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .resetsLeft,
+                in: container,
+                debugDescription: "resets_left must be between 0 and resets_total")
+        }
+    }
+
+    func isAvailable(at date: Date) -> Bool {
+        guard !self.paused, self.resetsLeft > 0 else { return false }
+        if let startsAt = self.startsAt, startsAt > date { return false }
+        if let endsAt = self.endsAt, endsAt <= date { return false }
+        return true
+    }
+
+    private static func decodeBound(
+        _ container: KeyedDecodingContainer<CodingKeys>,
+        forKey key: CodingKeys) throws -> Date?
+    {
+        guard let raw = try container.decodeIfPresent(String.self, forKey: key) else { return nil }
+        guard let date = ClaudeOAuthUsageFetcher.parseISO8601Date(raw) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: key,
+                in: container,
+                debugDescription: "Unreadable ISO-8601 bound")
+        }
+        return date
     }
 }
 

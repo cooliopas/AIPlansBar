@@ -121,14 +121,27 @@ struct CodexOAuthFetchStrategy: ProviderFetchStrategy {
             try CodexOAuthCredentialsStore.save(credentials, env: context.env)
         }
 
-        let usage = try await CodexOAuthUsageFetcher.fetchUsage(
-            accessToken: credentials.accessToken,
-            accountId: credentials.accountId,
-            env: context.env)
+        let accessToken = credentials.accessToken
+        let accountId = credentials.accountId
+        let env = context.env
+
+        async let usageTask = CodexOAuthUsageFetcher.fetchUsage(
+            accessToken: accessToken,
+            accountId: accountId,
+            env: env)
+        async let resetCreditsTask: ResetCreditsSnapshot? = try? await CodexOAuthUsageFetcher
+            .fetchRateLimitResetCredits(
+                accessToken: accessToken,
+                accountId: accountId,
+                env: env)
+
+        let usage = try await usageTask
+        let resetCredits = await resetCreditsTask
         let updatedAt = Date()
         return try Self.makeResult(
             usageResponse: usage,
             credentials: credentials,
+            resetCredits: resetCredits,
             updatedAt: updatedAt,
             sourceMode: context.sourceMode)
     }
@@ -172,6 +185,7 @@ struct CodexOAuthFetchStrategy: ProviderFetchStrategy {
     private static func makeResult(
         usageResponse: CodexUsageResponse,
         credentials: CodexOAuthCredentials,
+        resetCredits: ResetCreditsSnapshot? = nil,
         updatedAt: Date,
         sourceMode: ProviderSourceMode) throws -> ProviderFetchResult
     {
@@ -179,6 +193,7 @@ struct CodexOAuthFetchStrategy: ProviderFetchStrategy {
         let reconciled = CodexReconciledState.fromOAuth(
             response: usageResponse,
             credentials: credentials,
+            resetCredits: resetCredits,
             updatedAt: updatedAt)
 
         if let reconciled {
@@ -200,6 +215,7 @@ struct CodexOAuthFetchStrategy: ProviderFetchStrategy {
                 primary: nil,
                 secondary: nil,
                 tertiary: nil,
+                resetCredits: resetCredits,
                 updatedAt: updatedAt,
                 identity: CodexReconciledState.oauthIdentity(
                     response: usageResponse,

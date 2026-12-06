@@ -278,6 +278,7 @@ struct ClaudeOAuthFetchStrategy: ProviderFetchStrategy {
             tertiary: usage.opus,
             extraRateWindows: usage.extraRateWindows.isEmpty ? nil : usage.extraRateWindows,
             providerCost: usage.providerCost,
+            resetCredits: usage.resetCredits,
             updatedAt: usage.updatedAt,
             identity: identity)
     }

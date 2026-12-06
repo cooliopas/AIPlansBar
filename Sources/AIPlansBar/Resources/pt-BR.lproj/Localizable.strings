@@ -3,6 +3,9 @@
 /* Card */
 "5 hour" = "5 horas";
 "Weekly" = "Semanal";
+"Banked resets" = "Resets salvos";
+"Expires %@" = "Expira %@";
+"No expiration" = "Sem vencimento";
 "Loading usage…" = "Carregando uso…";
 "Refresh now" = "Atualizar agora";
 "Settings…" = "Preferências…";

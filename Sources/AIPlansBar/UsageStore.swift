@@ -112,6 +112,19 @@ final class UsageStore {
         return min(100, max(0, 100 - usedPercent))
     }
 
+    func availableResetCreditsCount(for provider: UsageProvider, at now: Date = Date()) -> Int {
+        self.snapshots[provider]?.resetCredits?.availableCount(at: now) ?? 0
+    }
+
+    static func formatMenubarTitle(weeklyPercent: Double?, availableResetCredits: Int) -> String {
+        guard let weeklyPercent else { return " —" }
+        let rounded = Int(weeklyPercent.rounded())
+        if rounded < 10, availableResetCredits > 0 {
+            return " \(rounded)% · +\(availableResetCredits)"
+        }
+        return " \(rounded)%"
+    }
+
     // MARK: - Scheduling & sleep awareness
 
     private func triggerRefresh(

@@ -3,17 +3,20 @@ import Foundation
 public struct CodexReconciledState: Sendable {
     public let session: RateWindow?
     public let weekly: RateWindow?
+    public let resetCredits: ResetCreditsSnapshot?
     public let identity: ProviderIdentitySnapshot?
     public let updatedAt: Date
 
     public init(
         session: RateWindow?,
         weekly: RateWindow?,
+        resetCredits: ResetCreditsSnapshot? = nil,
         identity: ProviderIdentitySnapshot?,
         updatedAt: Date)
     {
         self.session = session
         self.weekly = weekly
+        self.resetCredits = resetCredits
         self.identity = identity
         self.updatedAt = updatedAt
     }
@@ -24,17 +27,19 @@ public struct CodexReconciledState: Sendable {
         identity: ProviderIdentitySnapshot?,
         updatedAt: Date = Date()) -> CodexReconciledState?
     {
-        self.make(primary: primary, secondary: secondary, identity: identity, updatedAt: updatedAt)
+        self.make(primary: primary, secondary: secondary, resetCredits: nil, identity: identity, updatedAt: updatedAt)
     }
 
     public static func fromOAuth(
         response: CodexUsageResponse,
         credentials: CodexOAuthCredentials,
+        resetCredits: ResetCreditsSnapshot? = nil,
         updatedAt: Date = Date()) -> CodexReconciledState?
     {
         self.make(
             primary: self.makeWindow(response.rateLimit?.primaryWindow),
             secondary: self.makeWindow(response.rateLimit?.secondaryWindow),
+            resetCredits: resetCredits,
             identity: self.oauthIdentity(response: response, credentials: credentials),
             updatedAt: updatedAt)
     }
@@ -44,6 +49,7 @@ public struct CodexReconciledState: Sendable {
             primary: self.session,
             secondary: self.weekly,
             tertiary: nil,
+            resetCredits: self.resetCredits,
             updatedAt: self.updatedAt,
             identity: self.identity)
     }
@@ -62,6 +68,7 @@ public struct CodexReconciledState: Sendable {
     private static func make(
         primary: RateWindow?,
         secondary: RateWindow?,
+        resetCredits: ResetCreditsSnapshot?,
         identity: ProviderIdentitySnapshot?,
         updatedAt: Date) -> CodexReconciledState?
     {
@@ -73,6 +80,7 @@ public struct CodexReconciledState: Sendable {
         return CodexReconciledState(
             session: normalized.primary,
             weekly: normalized.secondary,
+            resetCredits: resetCredits,
             identity: identity,
             updatedAt: updatedAt)
     }

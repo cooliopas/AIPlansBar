@@ -30,6 +30,9 @@ struct MenuCardView: View {
                         title: ProviderInfo.weeklyLabel(self.provider),
                         window: nil)
                 }
+                if let expirations = snapshot.resetCredits?.availableExpirations(), !expirations.isEmpty {
+                    BankedResetsRow(expirations: expirations)
+                }
                 if let error {
                     HStack(alignment: .top, spacing: 6) {
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -152,5 +155,35 @@ private struct MetricRow: View {
         case ..<25: .orange
         default: .green
         }
+    }
+}
+
+private struct BankedResetsRow: View {
+    let expirations: [Date?]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "arrow.counterclockwise.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Text(L("Banked resets"))
+                    .font(.system(size: 15, weight: .medium))
+                Spacer()
+                Text("+\(self.expirations.count)")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
+            ForEach(Array(self.expirations.enumerated()), id: \.offset) { _, expiresAt in
+                Text(self.expiryLabel(for: expiresAt))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func expiryLabel(for date: Date?) -> String {
+        guard let date else { return L("No expiration") }
+        return String(format: L("Expires %@"), UsageFormatter.resetDescription(from: date))
     }
 }

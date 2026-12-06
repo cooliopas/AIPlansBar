@@ -191,6 +191,8 @@ public enum CodexOAuthUsageFetcher {
     private static let defaultChatGPTBaseURL = "https://chatgpt.com/backend-api/"
     private static let chatGPTUsagePath = "/wham/usage"
     private static let codexUsagePath = "/api/codex/usage"
+    private static let rateLimitResetCreditsPath = "/wham/rate-limit-reset-credits"
+    private static let maximumResetCredits = 50
 
     public static func fetchUsage(
         accessToken: String,
@@ -232,6 +234,107 @@ public enum CodexOAuthUsageFetcher {
         } catch {
             throw CodexOAuthFetchError.networkError(error)
         }
+    }
+
+    public static func fetchRateLimitResetCredits(
+        accessToken: String,
+        accountId: String?,
+        env: [String: String] = ProcessInfo.processInfo.environment,
+        timeout: TimeInterval = 4) async throws -> ResetCreditsSnapshot?
+    {
+        var request = URLRequest(url: Self.resolveRateLimitResetCreditsURL(env: env))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("AIPlansBar", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("codex-1", forHTTPHeaderField: "OpenAI-Beta")
+        request.setValue("Codex Desktop", forHTTPHeaderField: "originator")
+
+        if let accountId, !accountId.isEmpty {
+            request.setValue(accountId, forHTTPHeaderField: "ChatGPT-Account-ID")
+        }
+
+        do {
+            let (data, response) = try await EphemeralURLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else {
+                throw CodexOAuthFetchError.invalidResponse
+            }
+            guard (200...299).contains(http.statusCode) else {
+                throw CodexOAuthFetchError.serverError(http.statusCode, nil)
+            }
+            return try Self.decodeRateLimitResetCredits(data)
+        } catch let error as CodexOAuthFetchError {
+            throw error
+        } catch {
+            throw CodexOAuthFetchError.networkError(error)
+        }
+    }
+
+    static func decodeRateLimitResetCredits(_ data: Data, now: Date = Date()) throws -> ResetCreditsSnapshot? {
+        let payload = try JSONDecoder().decode(RateLimitResetCreditsPayload.self, from: data)
+        guard payload.availableCount >= 0 else {
+            throw CodexOAuthFetchError.invalidResponse
+        }
+
+        var expirations: [Date?] = []
+        for credit in payload.credits where credit.status.lowercased() == "available" {
+            let expiresAt: Date?
+            if let rawExpiry = credit.expiresAt {
+                guard let parsed = Self.parseISO8601Date(rawExpiry) else {
+                    continue
+                }
+                if parsed <= now { continue }
+                expiresAt = parsed
+            } else {
+                expiresAt = nil
+            }
+            expirations.append(expiresAt)
+            if expirations.count >= Self.maximumResetCredits { break }
+        }
+
+        if expirations.isEmpty, payload.availableCount > 0 {
+            expirations = Array(repeating: nil, count: min(payload.availableCount, Self.maximumResetCredits))
+        }
+
+        guard !expirations.isEmpty else { return nil }
+        return ResetCreditsSnapshot(expirations: expirations, updatedAt: now)
+    }
+
+    private static func parseISO8601Date(_ string: String) -> Date? {
+        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let plainStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+        return (try? fractionalStyle.parse(trimmed)) ?? (try? plainStyle.parse(trimmed))
+    }
+
+    private struct RateLimitResetCreditsPayload: Decodable {
+        let credits: [CreditRecord]
+        let availableCount: Int
+
+        private enum CodingKeys: String, CodingKey {
+            case credits
+            case availableCount = "available_count"
+        }
+
+        struct CreditRecord: Decodable {
+            let status: String
+            let expiresAt: String?
+
+            private enum CodingKeys: String, CodingKey {
+                case status
+                case expiresAt = "expires_at"
+            }
+        }
+    }
+
+    private static func resolveRateLimitResetCreditsURL(env: [String: String]) -> URL {
+        let baseURL = self.resolveChatGPTBaseURL(env: env, configContents: nil)
+        let normalized = self.normalizeChatGPTBaseURL(baseURL)
+        let full = normalized + Self.rateLimitResetCreditsPath
+        return URL(string: full) ?? URL(string: Self.defaultChatGPTBaseURL + Self.rateLimitResetCreditsPath)!
     }
 
     private static func resolveUsageURL(env: [String: String]) -> URL {
