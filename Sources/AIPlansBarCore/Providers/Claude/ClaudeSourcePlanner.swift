@@ -3,23 +3,17 @@ import Foundation
 public struct ClaudeSourcePlanningInput: Equatable, Sendable {
     public let runtime: ProviderRuntime
     public let selectedDataSource: ClaudeUsageDataSource
-    public let webExtrasEnabled: Bool
-    public let hasWebSession: Bool
     public let hasCLI: Bool
     public let hasOAuthCredentials: Bool
 
     public init(
         runtime: ProviderRuntime,
         selectedDataSource: ClaudeUsageDataSource,
-        webExtrasEnabled: Bool,
-        hasWebSession: Bool,
         hasCLI: Bool,
         hasOAuthCredentials: Bool)
     {
         self.runtime = runtime
         self.selectedDataSource = selectedDataSource
-        self.webExtrasEnabled = webExtrasEnabled
-        self.hasWebSession = hasWebSession
         self.hasCLI = hasCLI
         self.hasOAuthCredentials = hasOAuthCredentials
     }
@@ -29,8 +23,6 @@ public enum ClaudeSourcePlanReason: String, Equatable, Sendable {
     case explicitSourceSelection = "explicit-source-selection"
     case appAutoPreferredOAuth = "app-auto-preferred-oauth"
     case appAutoFallbackCLI = "app-auto-fallback-cli"
-    case appAutoFallbackWeb = "app-auto-fallback-web"
-    case cliAutoPreferredWeb = "cli-auto-preferred-web"
     case cliAutoFallbackCLI = "cli-auto-fallback-cli"
 }
 
@@ -71,7 +63,7 @@ public struct ClaudeFetchPlan: Equatable, Sendable {
         switch self.input.selectedDataSource {
         case .auto:
             self.availableSteps.first
-        case .oauth, .web, .cli:
+        case .oauth, .cli:
             self.orderedSteps.first
         }
     }
@@ -80,35 +72,18 @@ public struct ClaudeFetchPlan: Equatable, Sendable {
         switch self.input.selectedDataSource {
         case .auto:
             self.availableSteps
-        case .oauth, .web, .cli:
+        case .oauth, .cli:
             self.orderedSteps
         }
     }
 
     public var compatibilityStrategy: ClaudeUsageStrategy? {
         guard let preferredStep else { return nil }
-        let useWebExtras = self.input.runtime == .app
-            && preferredStep.dataSource == .cli
-            && self.input.webExtrasEnabled
-        return ClaudeUsageStrategy(
-            dataSource: preferredStep.dataSource,
-            useWebExtras: useWebExtras)
+        return ClaudeUsageStrategy(dataSource: preferredStep.dataSource)
     }
 
     public var orderLabel: String {
         self.orderedSteps.map(\.dataSource.sourceLabel).joined(separator: "→")
-    }
-
-    public func debugLines() -> [String] {
-        var lines = ["planner_order=\(self.orderLabel)"]
-        lines.append("planner_selected=\(self.preferredStep?.dataSource.rawValue ?? "none")")
-        lines.append("planner_no_source=\(self.isNoSourceAvailable)")
-        for step in self.orderedSteps {
-            let availability = step.isPlausiblyAvailable ? "available" : "unavailable"
-            lines.append(
-                "planner_step.\(step.dataSource.rawValue)=\(availability) reason=\(step.inclusionReason.rawValue)")
-        }
-        return lines
     }
 }
 
@@ -176,18 +151,14 @@ public enum ClaudeSourcePlanner {
                 [
                     self.step(.oauth, reason: .appAutoPreferredOAuth, input: input),
                     self.step(.cli, reason: .appAutoFallbackCLI, input: input),
-                    self.step(.web, reason: .appAutoFallbackWeb, input: input),
                 ]
             case .cli:
                 [
-                    self.step(.web, reason: .cliAutoPreferredWeb, input: input),
                     self.step(.cli, reason: .cliAutoFallbackCLI, input: input),
                 ]
             }
         case .oauth:
             [self.step(.oauth, reason: .explicitSourceSelection, input: input)]
-        case .web:
-            [self.step(.web, reason: .explicitSourceSelection, input: input)]
         case .cli:
             [self.step(.cli, reason: .explicitSourceSelection, input: input)]
         }
@@ -213,8 +184,6 @@ public enum ClaudeSourcePlanner {
             false
         case .oauth:
             input.hasOAuthCredentials
-        case .web:
-            input.hasWebSession
         case .cli:
             input.hasCLI
         }

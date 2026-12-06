@@ -93,6 +93,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>AIPlansBar opens Terminal when you click Open Terminal &amp; login.</string>
     <key>NSHumanReadableCopyright</key><string>AIPlansBar</string>
 </dict>
 </plist>

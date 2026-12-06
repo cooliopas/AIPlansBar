@@ -45,46 +45,17 @@ public struct ProviderDescriptor: Sendable {
 }
 
 public enum ProviderDescriptorRegistry {
-    private final class Store: @unchecked Sendable {
-        var ordered: [ProviderDescriptor] = []
-        var byID: [UsageProvider: ProviderDescriptor] = [:]
-    }
-
-    private static let lock = NSLock()
-    private static let store = Store()
     private static let descriptorsByID: [UsageProvider: ProviderDescriptor] = [
         .codex: CodexProviderDescriptor.descriptor,
         .claude: ClaudeProviderDescriptor.descriptor,
+        .gemini: GeminiProviderDescriptor.descriptor,
     ]
-    private static let bootstrap: Void = {
-        for provider in UsageProvider.allCases {
-            guard let descriptor = descriptorsByID[provider] else {
-                preconditionFailure("Missing ProviderDescriptor for \(provider.rawValue)")
-            }
-            _ = ProviderDescriptorRegistry.register(descriptor)
-        }
-    }()
 
-    private static func ensureBootstrapped() {
-        _ = self.bootstrap
-    }
-
-    @discardableResult
-    public static func register(_ descriptor: ProviderDescriptor) -> ProviderDescriptor {
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        if self.store.byID[descriptor.id] == nil {
-            self.store.ordered.append(descriptor)
+    public static let all: [ProviderDescriptor] = UsageProvider.allCases.map { provider in
+        guard let descriptor = descriptorsByID[provider] else {
+            preconditionFailure("Missing ProviderDescriptor for \(provider.rawValue)")
         }
-        self.store.byID[descriptor.id] = descriptor
         return descriptor
-    }
-
-    public static var all: [ProviderDescriptor] {
-        self.ensureBootstrapped()
-        self.lock.lock()
-        defer { self.lock.unlock() }
-        return self.store.ordered
     }
 
     public static var metadata: [UsageProvider: ProviderMetadata] {
@@ -92,14 +63,13 @@ public enum ProviderDescriptorRegistry {
     }
 
     public static func descriptor(for id: UsageProvider) -> ProviderDescriptor {
-        self.ensureBootstrapped()
-        if let found = self.store.byID[id] { return found }
-        if let found = self.all.first(where: { $0.id == id }) { return found }
-        fatalError("Missing ProviderDescriptor for \(id.rawValue)")
+        guard let found = self.descriptorsByID[id] else {
+            preconditionFailure("Missing ProviderDescriptor for \(id.rawValue)")
+        }
+        return found
     }
 
     public static var cliNameMap: [String: UsageProvider] {
-        self.ensureBootstrapped()
         var map: [String: UsageProvider] = [:]
         for descriptor in self.all {
             map[descriptor.cli.name] = descriptor.id

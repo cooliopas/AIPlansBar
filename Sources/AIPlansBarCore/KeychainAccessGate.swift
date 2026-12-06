@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(SweetCookieKit)
-import SweetCookieKit
-#endif
 
 public enum KeychainAccessGate {
     private static let flagKey = "debugDisableKeychainAccess"
@@ -18,16 +15,10 @@ public enum KeychainAccessGate {
             #endif
             if let overrideValue { return overrideValue }
             if UserDefaults.standard.bool(forKey: Self.flagKey) { return true }
-            if let shared = AppGroupSupport.sharedDefaults(), shared.bool(forKey: Self.flagKey) {
-                return true
-            }
             return false
         }
         set {
             overrideValue = newValue
-            #if os(macOS) && canImport(SweetCookieKit)
-            BrowserCookieKeychainAccessGate.isDisabled = self.isDisabled
-            #endif
         }
     }
 
@@ -70,9 +61,6 @@ public enum KeychainAccessGate {
     #if DEBUG
     static func resetOverrideForTesting() {
         self.overrideValue = nil
-        #if os(macOS) && canImport(SweetCookieKit)
-        BrowserCookieKeychainAccessGate.isDisabled = self.isDisabled
-        #endif
     }
     #endif
 }

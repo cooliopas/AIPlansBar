@@ -21,10 +21,10 @@ enum RefreshFrequency: String, CaseIterable, Identifiable {
 
     var displayName: String {
         switch self {
-        case .oneMinute: NSLocalizedString("Every minute", comment: "")
-        case .fiveMinutes: NSLocalizedString("Every 5 minutes", comment: "")
-        case .fifteenMinutes: NSLocalizedString("Every 15 minutes", comment: "")
-        case .thirtyMinutes: NSLocalizedString("Every 30 minutes", comment: "")
+        case .oneMinute: L("Every minute")
+        case .fiveMinutes: L("Every 5 minutes")
+        case .fifteenMinutes: L("Every 15 minutes")
+        case .thirtyMinutes: L("Every 30 minutes")
         }
     }
 }
@@ -37,8 +37,12 @@ final class SettingsStore {
         static let refreshFrequency = "refreshFrequency"
     }
 
+    @ObservationIgnored
+    var onRefreshFrequencyChange: (@MainActor () -> Void)?
+
     var launchAtLogin: Bool {
         didSet {
+            guard self.launchAtLogin != oldValue else { return }
             UserDefaults.standard.set(self.launchAtLogin, forKey: Keys.launchAtLogin)
             self.applyLaunchAtLogin()
         }
@@ -46,7 +50,9 @@ final class SettingsStore {
 
     var refreshFrequency: RefreshFrequency {
         didSet {
+            guard self.refreshFrequency != oldValue else { return }
             UserDefaults.standard.set(self.refreshFrequency.rawValue, forKey: Keys.refreshFrequency)
+            self.onRefreshFrequencyChange?()
         }
     }
 

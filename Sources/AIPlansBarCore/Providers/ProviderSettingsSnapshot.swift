@@ -16,48 +16,17 @@ public struct ProviderSettingsSnapshot: Sendable {
 
     public struct CodexProviderSettings: Sendable {
         public let usageDataSource: CodexUsageDataSource
-        public let cookieSource: ProviderCookieSource
-        public let manualCookieHeader: String?
-        public let managedAccountStoreUnreadable: Bool
-        public let managedAccountTargetUnavailable: Bool
-        public let dashboardAuthorityKnownOwners: [CodexDashboardKnownOwnerCandidate]
 
-        public init(
-            usageDataSource: CodexUsageDataSource,
-            cookieSource: ProviderCookieSource,
-            manualCookieHeader: String?,
-            managedAccountStoreUnreadable: Bool = false,
-            managedAccountTargetUnavailable: Bool = false,
-            dashboardAuthorityKnownOwners: [CodexDashboardKnownOwnerCandidate] = [])
-        {
+        public init(usageDataSource: CodexUsageDataSource) {
             self.usageDataSource = usageDataSource
-            self.cookieSource = cookieSource
-            self.manualCookieHeader = manualCookieHeader
-            self.managedAccountStoreUnreadable = managedAccountStoreUnreadable
-            self.managedAccountTargetUnavailable = managedAccountTargetUnavailable
-            self.dashboardAuthorityKnownOwners = dashboardAuthorityKnownOwners
         }
     }
 
     public struct ClaudeProviderSettings: Sendable {
         public let usageDataSource: ClaudeUsageDataSource
-        public let webExtrasEnabled: Bool
-        public let cookieSource: ProviderCookieSource
-        public let manualCookieHeader: String?
-        public let organizationID: String?
 
-        public init(
-            usageDataSource: ClaudeUsageDataSource,
-            webExtrasEnabled: Bool,
-            cookieSource: ProviderCookieSource,
-            manualCookieHeader: String?,
-            organizationID: String? = nil)
-        {
+        public init(usageDataSource: ClaudeUsageDataSource) {
             self.usageDataSource = usageDataSource
-            self.webExtrasEnabled = webExtrasEnabled
-            self.cookieSource = cookieSource
-            self.manualCookieHeader = manualCookieHeader
-            self.organizationID = organizationID
         }
     }
 

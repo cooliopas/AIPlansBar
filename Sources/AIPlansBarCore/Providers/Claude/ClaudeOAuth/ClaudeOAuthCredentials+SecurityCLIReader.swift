@@ -196,9 +196,14 @@ extension ClaudeOAuthCredentialsStore {
         process.standardInput = nil
 
         let startedAt = DispatchTime.now().uptimeNanoseconds
+        let exitSemaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in
+            exitSemaphore.signal()
+        }
         do {
             try process.run()
         } catch {
+            process.terminationHandler = nil
             throw SecurityCLIReadError.launchFailed
         }
 
@@ -208,12 +213,8 @@ extension ClaudeOAuthCredentialsStore {
             processGroup = pid
         }
 
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning, Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-
-        if process.isRunning {
+        let didExit = exitSemaphore.wait(timeout: .now() + timeout) == .success
+        if !didExit {
             self.terminate(process: process, processGroup: processGroup)
             throw SecurityCLIReadError.timedOut
         }

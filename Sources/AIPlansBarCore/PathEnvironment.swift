@@ -4,6 +4,9 @@ import Darwin
 #else
 import Glibc
 #endif
+#if os(macOS)
+import os.lock
+#endif
 
 public enum PathPurpose: Hashable, Sendable {
     case rpc
@@ -77,6 +80,23 @@ public enum BinaryLocator {
         ]
     }
 
+    private struct BinaryCacheKey: Hashable, Sendable {
+        let name: String
+        let overrideValue: String
+        let pathEnv: String
+        let home: String
+    }
+
+    private struct BinaryCacheEntry: Sendable {
+        let path: String?
+        let cachedAt: Date
+    }
+
+    private static let negativeBinaryCacheTTL: TimeInterval = 300
+    #if os(macOS)
+    private static let binaryCache = OSAllocatedUnfairLock<[BinaryCacheKey: BinaryCacheEntry]>(initialState: [:])
+    #endif
+
     public static func resolveCodexBinary(
         env: [String: String] = ProcessInfo.processInfo.environment,
         loginPATH: [String]? = LoginShellPathCache.shared.current,
@@ -93,8 +113,55 @@ public enum BinaryLocator {
             loginPATH: loginPATH,
             commandV: commandV,
             aliasResolver: aliasResolver,
+            wellKnownPaths: self.codexWellKnownPaths(home: home),
             fileManager: fileManager,
             home: home)
+    }
+
+    static func codexWellKnownPaths(home: String) -> [String] {
+        [
+            "\(home)/.local/bin/codex",
+            "/opt/homebrew/bin/codex",
+            "/usr/local/bin/codex",
+        ]
+    }
+
+    public static func resolveAntigravityBinary(
+        env: [String: String] = ProcessInfo.processInfo.environment,
+        loginPATH: [String]? = LoginShellPathCache.shared.current,
+        commandV: (String, String?, TimeInterval, FileManager) -> String? = ShellCommandLocator.commandV,
+        aliasResolver: (String, String?, TimeInterval, FileManager, String) -> String? = ShellCommandLocator
+            .resolveAlias,
+        fileManager: FileManager = .default,
+        home: String = NSHomeDirectory()) -> String?
+    {
+        if let rawOverride = env["ANTIGRAVITY_CLI_PATH"] {
+            let trimmed = rawOverride.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, fileManager.isExecutableFile(atPath: trimmed) else {
+                return nil
+            }
+            return trimmed
+        }
+        return self.resolveBinary(
+            name: "agy",
+            overrideKey: "ANTIGRAVITY_CLI_PATH",
+            env: env,
+            loginPATH: loginPATH,
+            commandV: commandV,
+            aliasResolver: aliasResolver,
+            wellKnownPaths: self.antigravityWellKnownPaths(home: home),
+            fileManager: fileManager,
+            home: home)
+    }
+
+    static func antigravityWellKnownPaths(home: String) -> [String] {
+        [
+            "\(home)/.local/bin/agy",
+            "/opt/homebrew/bin/agy",
+            "/usr/local/bin/agy",
+            "/Applications/Gemini.app/Contents/Helpers/agy",
+            "\(home)/Applications/Gemini.app/Contents/Helpers/agy",
+        ]
     }
 
     public static func resolveGeminiBinary(
@@ -155,11 +222,37 @@ public enum BinaryLocator {
             return override
         }
 
-        // 2) Login-shell PATH (captured once per launch)
+        let cacheKey = BinaryCacheKey(
+            name: name,
+            overrideValue: env[overrideKey] ?? "",
+            pathEnv: env["PATH"] ?? "",
+            home: home)
+        let now = Date()
+        #if os(macOS)
+        if let cached = self.binaryCache.withLock({ $0[cacheKey] }) {
+            if let path = cached.path, fileManager.isExecutableFile(atPath: path) {
+                return path
+            }
+            if cached.path == nil, now.timeIntervalSince(cached.cachedAt) < self.negativeBinaryCacheTTL {
+                return nil
+            }
+        }
+        #endif
+
+        func storeAndReturn(_ resolved: String?) -> String? {
+            #if os(macOS)
+            self.binaryCache.withLock {
+                $0[cacheKey] = BinaryCacheEntry(path: resolved, cachedAt: now)
+            }
+            #endif
+            return resolved
+        }
+
+        // 2) Login-shell PATH (captured lazily if available)
         if let loginPATH,
            let pathHit = self.find(name, in: loginPATH, fileManager: fileManager)
         {
-            return pathHit
+            return storeAndReturn(pathHit)
         }
 
         // 3) Existing PATH
@@ -169,36 +262,36 @@ public enum BinaryLocator {
                in: existingPATH.split(separator: ":").map(String.init),
                fileManager: fileManager)
         {
-            return pathHit
+            return storeAndReturn(pathHit)
         }
 
-        // 4) Well-known installation paths (e.g. Homebrew, cmux.app bundle, ~/.claude/bin).
+        // 4) Well-known installation paths (e.g. ~/.local/bin, Homebrew, Gemini.app, cmux.app).
         // Prefer these before shell probing to avoid running interactive shell init for common installs.
         for candidate in wellKnownPaths where fileManager.isExecutableFile(atPath: candidate) {
-            return candidate
+            return storeAndReturn(candidate)
         }
 
         // 5) Interactive login shell lookup (captures nvm/fnm/mise paths from .zshrc/.bashrc)
         if let shellHit = commandV(name, env["SHELL"], 2.0, fileManager),
            fileManager.isExecutableFile(atPath: shellHit)
         {
-            return shellHit
+            return storeAndReturn(shellHit)
         }
 
         // 5b) Alias fallback (login shell); only attempt after all standard lookups fail.
         if let aliasHit = aliasResolver(name, env["SHELL"], 2.0, fileManager, home),
            fileManager.isExecutableFile(atPath: aliasHit)
         {
-            return aliasHit
+            return storeAndReturn(aliasHit)
         }
 
         // 6) Minimal fallback
         let fallback = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         if let pathHit = self.find(name, in: fallback, fileManager: fileManager) {
-            return pathHit
+            return storeAndReturn(pathHit)
         }
 
-        return nil
+        return storeAndReturn(nil)
     }
 
     private static func find(_ binary: String, in paths: [String], fileManager: FileManager) -> String? {

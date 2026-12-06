@@ -9,20 +9,28 @@ struct PreferencesView: View {
     var body: some View {
         @Bindable var settings = settings
         Form {
-            Section(NSLocalizedString("General", comment: "")) {
-                Toggle(NSLocalizedString("Launch at login", comment: ""), isOn: $settings.launchAtLogin)
-                Picker(NSLocalizedString("Refresh", comment: ""), selection: $settings.refreshFrequency) {
+            Section(L("General")) {
+                Toggle(L("Launch at login"), isOn: $settings.launchAtLogin)
+                Picker(L("Refresh"), selection: $settings.refreshFrequency) {
                     ForEach(RefreshFrequency.allCases) { freq in
                         Text(freq.displayName).tag(freq)
+                    }
+                }
+                HStack {
+                    Text(L("Notify on limit resets"))
+                    Spacer()
+                    Button(L("Preview ✨")) {
+                        CelebrationNotifier.preview()
                     }
                 }
             }
             ProviderLoginSection(provider: .claude, loginCommand: "claude login")
             ProviderLoginSection(provider: .codex, loginCommand: "codex login")
+            ProviderLoginSection(provider: .gemini, loginCommand: "agy")
         }
         .formStyle(.grouped)
         .padding(24)
-        .frame(width: 480, height: 460)
+        .frame(width: 480, height: 590)
     }
 }
 
@@ -39,24 +47,23 @@ private struct ProviderLoginSection: View {
                     .frame(width: 10, height: 10)
                 Text(self.statusText)
                     .foregroundStyle(.secondary)
+                    .lineLimit(2)
                 Spacer()
             }
 
             Text(String(
-                format: NSLocalizedString(
-                    "Login is handled by the CLI. Open Terminal and run %@, then click Refresh.",
-                    comment: ""),
+                format: L("Login is handled by the CLI. Open Terminal and run %@, then click Refresh."),
                 self.loginCommand))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 12) {
-                Button(NSLocalizedString("Open Terminal & login", comment: "")) {
+                Button(L("Open Terminal & login")) {
                     self.openTerminalLogin()
                 }
-                Button(NSLocalizedString("Refresh now", comment: "")) {
-                    Task { await self.usageStore.refresh() }
+                Button(L("Refresh now")) {
+                    self.usageStore.refreshNow()
                 }
                 .disabled(self.usageStore.isRefreshing)
             }
@@ -67,20 +74,20 @@ private struct ProviderLoginSection: View {
     private var hasError: Bool { self.usageStore.errors[self.provider] != nil }
 
     private var statusColor: Color {
-        if self.hasSnapshot { .green }
+        if self.hasSnapshot, self.hasError { .orange }
+        else if self.hasSnapshot { .green }
         else if self.hasError { .red }
         else { .secondary }
     }
 
     private var statusText: String {
-        if let snapshot = self.usageStore.snapshots[self.provider] {
-            let email = snapshot.identity?.accountEmail ?? NSLocalizedString("Signed in", comment: "")
-            return email
-        }
         if let error = self.usageStore.errors[self.provider] {
             return error
         }
-        return NSLocalizedString("Not signed in", comment: "")
+        if let snapshot = self.usageStore.snapshots[self.provider] {
+            return snapshot.identity?.accountEmail ?? L("Signed in")
+        }
+        return L("Not signed in")
     }
 
     private func openTerminalLogin() {
@@ -93,6 +100,15 @@ private struct ProviderLoginSection: View {
         var error: NSDictionary?
         if let scriptObject = NSAppleScript(source: script) {
             scriptObject.executeAndReturnError(&error)
+            if error == nil { return }
+        }
+        // Fallback when Automation permission isn't granted: copy command and open Terminal.
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(self.loginCommand, forType: .string)
+        if let terminalURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") {
+            NSWorkspace.shared.openApplication(
+                at: terminalURL,
+                configuration: NSWorkspace.OpenConfiguration())
         }
     }
 }

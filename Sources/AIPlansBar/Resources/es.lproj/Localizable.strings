@@ -1,6 +1,8 @@
 /* Spanish localization for AIPlansBar */
 
 /* Card */
+"5 hour" = "5 horas";
+"Weekly" = "Semanal";
 "Loading usage…" = "Cargando uso…";
 "Refresh now" = "Actualizar ahora";
 "Settings…" = "Preferencias…";
@@ -10,6 +12,11 @@
 "General" = "General";
 "Launch at login" = "Iniciar al arrancar";
 "Refresh" = "Actualización";
+"Notify on limit resets" = "Notificar reset de límites";
+"Preview ✨" = "Probar ✨";
+"%@ limit reset! 🎉" = "¡Reset de %@! 🎉";
+"Your %@ session window is back to 100%%." = "Tu ventana de sesión de %@ volvió al 100%%.";
+"Your %@ weekly limit is back to 100%%." = "Tu límite semanal de %@ volvió al 100%%.";
 
 /* Preferences — Login */
 "Login is handled by the CLI. Open Terminal and run %@, then click Refresh." = "El login se hace por CLI. Abrí Terminal y ejecutá %@, después clickeá Actualizar.";

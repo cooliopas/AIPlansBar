@@ -70,11 +70,7 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
         let oauthKeychainPromptCooldownEnabled: Bool
         let allowBackgroundDelegatedRefresh: Bool
         let allowStartupBootstrapPrompt: Bool
-        let useWebExtras: Bool
-        let manualCookieHeader: String?
-        let webOrganizationID: String?
         let keepCLISessionsAlive: Bool
-        let browserDetection: BrowserDetection
     }
 
     private let configuration: Configuration
@@ -107,24 +103,8 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
         self.configuration.allowStartupBootstrapPrompt
     }
 
-    private var useWebExtras: Bool {
-        self.configuration.useWebExtras
-    }
-
-    private var manualCookieHeader: String? {
-        self.configuration.manualCookieHeader
-    }
-
-    private var webOrganizationID: String? {
-        self.configuration.webOrganizationID
-    }
-
     private var keepCLISessionsAlive: Bool {
         self.configuration.keepCLISessionsAlive
-    }
-
-    private var browserDetection: BrowserDetection {
-        self.configuration.browserDetection
     }
 
     private struct ClaudeOAuthKeychainPromptPolicy {
@@ -191,7 +171,7 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
         {
             throw ClaudeUsageError.oauthFailed(
                 "Claude OAuth token expired, but background repair is suppressed when Keychain prompt policy "
-                    + "is set to only prompt on user action. Open the CodexBar menu or click Refresh to retry.")
+                    + "is set to only prompt on user action. Open the AIPlansBar menu or click Refresh to retry.")
         }
     }
 
@@ -212,18 +192,13 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
     /// - Parameters:
     ///   - environment: Process environment (default: current process environment)
     ///   - dataSource: Usage data source (default: OAuth API).
-    ///   - useWebExtras: If true, attempts to enrich usage with Claude web data (cookies).
     public init(
-        browserDetection: BrowserDetection,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         runtime: ProviderRuntime = .app,
         dataSource: ClaudeUsageDataSource = .oauth,
         oauthKeychainPromptCooldownEnabled: Bool = false,
         allowBackgroundDelegatedRefresh: Bool = false,
         allowStartupBootstrapPrompt: Bool = false,
-        useWebExtras: Bool = false,
-        manualCookieHeader: String? = nil,
-        webOrganizationID: String? = nil,
         keepCLISessionsAlive: Bool = false)
     {
         self.configuration = Configuration(
@@ -233,11 +208,7 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
             oauthKeychainPromptCooldownEnabled: oauthKeychainPromptCooldownEnabled,
             allowBackgroundDelegatedRefresh: allowBackgroundDelegatedRefresh,
             allowStartupBootstrapPrompt: allowStartupBootstrapPrompt,
-            useWebExtras: useWebExtras,
-            manualCookieHeader: manualCookieHeader,
-            webOrganizationID: webOrganizationID,
-            keepCLISessionsAlive: keepCLISessionsAlive,
-            browserDetection: browserDetection)
+            keepCLISessionsAlive: keepCLISessionsAlive)
     }
 
     private struct OAuthExecutor {
@@ -448,26 +419,18 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
             case .auto:
                 return try await self.executeAuto(model: model)
             case .oauth:
-                var snapshot = try await self.fetcher.loadViaOAuth(allowDelegatedRetry: true)
-                snapshot = await self.fetcher.applyWebExtrasIfNeeded(to: snapshot)
-                return snapshot
-            case .web:
-                return try await self.fetcher.loadViaWebAPI()
+                return try await self.fetcher.loadViaOAuth(allowDelegatedRetry: true)
             case .cli:
                 do {
-                    var snapshot = try await self.fetcher.loadViaPTY(model: model, timeout: 10)
-                    snapshot = await self.fetcher.applyWebExtrasIfNeeded(to: snapshot)
-                    return snapshot
+                    return try await self.fetcher.loadViaPTY(model: model, timeout: 10)
                 } catch {
-                    var snapshot = try await self.fetcher.loadViaPTY(model: model, timeout: 24)
-                    snapshot = await self.fetcher.applyWebExtrasIfNeeded(to: snapshot)
-                    return snapshot
+                    return try await self.fetcher.loadViaPTY(model: model, timeout: 24)
                 }
             }
         }
 
         private func executeAuto(model: String) async throws -> ClaudeUsageSnapshot {
-            let plan = await self.makeAutoFetchPlan()
+            let plan = self.makeAutoFetchPlan()
             self.logAutoPlan(plan)
 
             let executionSteps = plan.executionSteps
@@ -491,19 +454,11 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
             throw ClaudeUsageError.parseFailed("Claude planner produced no executable steps.")
         }
 
-        private func makeAutoFetchPlan() async -> ClaudeFetchPlan {
-            let hasWebSession =
-                if let header = self.fetcher.manualCookieHeader {
-                    ClaudeWebAPIFetcher.hasSessionKey(cookieHeader: header)
-                } else {
-                    ClaudeWebAPIFetcher.hasSessionKey(browserDetection: self.fetcher.browserDetection)
-                }
+        private func makeAutoFetchPlan() -> ClaudeFetchPlan {
             let hasCLI = ClaudeCLIResolver.isAvailable(environment: self.fetcher.environment)
             return ClaudeSourcePlanner.resolve(input: ClaudeSourcePlanningInput(
                 runtime: self.fetcher.runtime,
                 selectedDataSource: .auto,
-                webExtrasEnabled: self.fetcher.useWebExtras,
-                hasWebSession: hasWebSession,
                 hasCLI: hasCLI,
                 hasOAuthCredentials: ClaudeOAuthPlanningAvailability.isAvailable(
                     runtime: self.fetcher.runtime,
@@ -516,7 +471,6 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
                 "plannerOrder": plan.orderLabel,
                 "selected": plan.preferredStep?.dataSource.rawValue ?? "none",
                 "noSourceAvailable": "\(plan.isNoSourceAvailable)",
-                "webExtrasEnabled": "\(self.fetcher.useWebExtras)",
                 "oauthReadStrategy": ClaudeOAuthKeychainReadStrategyPreference.current().rawValue,
             ]
             for (index, step) in plan.orderedSteps.enumerated() {
@@ -529,15 +483,9 @@ public struct ClaudeUsageFetcher: ClaudeUsageFetching, Sendable {
         private func execute(step: ClaudeFetchPlanStep, model: String) async throws -> ClaudeUsageSnapshot {
             switch step.dataSource {
             case .oauth:
-                var snapshot = try await self.fetcher.loadViaOAuth(allowDelegatedRetry: true)
-                snapshot = await self.fetcher.applyWebExtrasIfNeeded(to: snapshot)
-                return snapshot
-            case .web:
-                return try await self.fetcher.loadViaWebAPI()
+                return try await self.fetcher.loadViaOAuth(allowDelegatedRetry: true)
             case .cli:
-                var snapshot = try await self.fetcher.loadViaPTY(model: model, timeout: 10)
-                snapshot = await self.fetcher.applyWebExtrasIfNeeded(to: snapshot)
-                return snapshot
+                return try await self.fetcher.loadViaPTY(model: model, timeout: 10)
             case .auto:
                 throw ClaudeUsageError.parseFailed("Planner emitted invalid auto execution step.")
             }
@@ -955,66 +903,8 @@ extension ClaudeUsageFetcher {
         }
     }
 
-    // MARK: - Web API path (uses browser cookies)
-
-    private func loadViaWebAPI() async throws -> ClaudeUsageSnapshot {
-        let webData: ClaudeWebAPIFetcher.WebUsageData =
-            if let header = self.manualCookieHeader {
-                try await ClaudeWebAPIFetcher.fetchUsage(
-                    cookieHeader: header,
-                    targetOrganizationID: self.webOrganizationID)
-                { msg in
-                    Self.log.debug(msg)
-                }
-            } else {
-                try await ClaudeWebAPIFetcher.fetchUsage(
-                    browserDetection: self.browserDetection,
-                    targetOrganizationID: self.webOrganizationID)
-                { msg in
-                    Self.log.debug(msg)
-                }
-            }
-        // Convert web API data to ClaudeUsageSnapshot format
-        let primary = RateWindow(
-            usedPercent: webData.sessionPercentUsed,
-            windowMinutes: 5 * 60,
-            resetsAt: webData.sessionResetsAt,
-            resetDescription: webData.sessionResetsAt.map { Self.formatResetDate($0) })
-
-        let secondary: RateWindow? = webData.weeklyPercentUsed.map { pct in
-            RateWindow(
-                usedPercent: pct,
-                windowMinutes: 7 * 24 * 60,
-                resetsAt: webData.weeklyResetsAt,
-                resetDescription: webData.weeklyResetsAt.map { Self.formatResetDate($0) })
-        }
-
-        let opus: RateWindow? = webData.opusPercentUsed.map { opusPct in
-            RateWindow(
-                usedPercent: opusPct,
-                windowMinutes: 7 * 24 * 60,
-                resetsAt: webData.weeklyResetsAt,
-                resetDescription: webData.weeklyResetsAt.map { Self.formatResetDate($0) })
-        }
-
-        return ClaudeUsageSnapshot(
-            primary: primary,
-            secondary: secondary,
-            opus: opus,
-            extraRateWindows: webData.extraRateWindows,
-            providerCost: webData.extraUsageCost,
-            updatedAt: Date(),
-            accountEmail: webData.accountEmail,
-            accountOrganization: webData.accountOrganization,
-            loginMethod: webData.loginMethod,
-            rawText: nil)
-    }
-
     private static func formatResetDate(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMM d 'at' h:mma"
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        return formatter.string(from: date)
+        UsageFormatter.resetDescription(from: date)
     }
 
     // MARK: - PTY-based probe (no tmux)
@@ -1070,80 +960,7 @@ extension ClaudeUsageFetcher {
             rawText: snap.rawText)
     }
 
-    private func applyWebExtrasIfNeeded(to snapshot: ClaudeUsageSnapshot) async -> ClaudeUsageSnapshot {
-        guard self.useWebExtras, self.dataSource != .web else { return snapshot }
-        do {
-            let webData: ClaudeWebAPIFetcher.WebUsageData =
-                if let header = self.manualCookieHeader {
-                    try await ClaudeWebAPIFetcher.fetchUsage(
-                        cookieHeader: header,
-                        targetOrganizationID: self.webOrganizationID)
-                    { msg in
-                        Self.log.debug(msg)
-                    }
-                } else {
-                    try await ClaudeWebAPIFetcher.fetchUsage(
-                        browserDetection: self.browserDetection,
-                        targetOrganizationID: self.webOrganizationID)
-                    { msg in
-                        Self.log.debug(msg)
-                    }
-                }
-            // Only merge usage/cost extras; keep identity fields from the primary data source.
-            let mergedExtraRateWindows = snapshot.extraRateWindows.isEmpty ? webData.extraRateWindows : snapshot
-                .extraRateWindows
-            let mergedProviderCost = snapshot.providerCost ?? webData.extraUsageCost
-            if mergedProviderCost != snapshot.providerCost || mergedExtraRateWindows != snapshot.extraRateWindows {
-                return ClaudeUsageSnapshot(
-                    primary: snapshot.primary,
-                    secondary: snapshot.secondary,
-                    opus: snapshot.opus,
-                    extraRateWindows: mergedExtraRateWindows,
-                    providerCost: mergedProviderCost,
-                    updatedAt: snapshot.updatedAt,
-                    accountEmail: snapshot.accountEmail,
-                    accountOrganization: snapshot.accountOrganization,
-                    loginMethod: snapshot.loginMethod,
-                    rawText: snapshot.rawText)
-            }
-        } catch {
-            Self.log.debug("Claude web extras fetch failed: \(error.localizedDescription)")
-        }
-        return snapshot
-    }
-
-    // MARK: - Process helpers
-
-    private static func which(_ tool: String) -> String? {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/which")
-        process.arguments = [tool]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        try? process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        guard
-            let path = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-                !path.isEmpty
-        else { return nil }
-        return path
-    }
-
-    private static func readString(cmd: String, args: [String]) -> String? {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: cmd)
-        task.arguments = args
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        try? task.run()
-        task.waitUntilExit()
-        guard task.terminationStatus == 0 else { return nil }
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return String(data: data, encoding: .utf8)
-    }
+    // MARK: - OAuth helpers
 
     private static func oauthCredentialProbeErrorLabel(_ error: Error) -> String {
         guard let oauthError = error as? ClaudeOAuthCredentialsError else {

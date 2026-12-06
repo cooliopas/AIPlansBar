@@ -28,4 +28,5 @@ debug_*.swift
 # Agent metadata
 .agents/
 .claude/
+agents-local/
 skills-lock.json

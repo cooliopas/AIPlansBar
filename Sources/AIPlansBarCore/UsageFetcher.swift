@@ -167,7 +167,7 @@ public struct UsageSnapshot: Codable, Sendable {
 
     public func switcherWeeklyWindow(for provider: UsageProvider, showUsed _: Bool) -> RateWindow? {
         switch provider {
-        case .codex, .claude:
+        case .codex, .claude, .gemini:
             return self.secondary ?? self.primary
         }
     }
@@ -424,7 +424,7 @@ private final class CodexRPCClient: @unchecked Sendable {
         guard let resolvedExec else {
             Self.log.warning("Codex RPC binary not found", metadata: ["binary": executable])
             throw RPCWireError.startFailed(
-                "Codex CLI not found. Install with `npm i -g @openai/codex` (or bun) then relaunch CodexBar.")
+                "Codex CLI not found. Install with `npm i -g @openai/codex` (or bun) then relaunch AIPlansBar.")
         }
         var env = environment
         env["PATH"] = PathBuilder.effectivePATH(
@@ -499,9 +499,19 @@ private final class CodexRPCClient: @unchecked Sendable {
     }
 
     func shutdown() {
+        self.stdoutPipe.fileHandleForReading.readabilityHandler = nil
+        self.stderrPipe.fileHandleForReading.readabilityHandler = nil
+        self.stdoutLineContinuation.finish()
         if self.process.isRunning {
             Self.log.debug("Codex RPC stopping")
-            self.process.terminate()
+            let proc = self.process
+            let pid = proc.processIdentifier
+            proc.terminate()
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.4) {
+                if proc.isRunning {
+                    kill(pid, SIGKILL)
+                }
+            }
         }
     }
 
@@ -547,32 +557,36 @@ private final class CodexRPCClient: @unchecked Sendable {
         method: String,
         body: @escaping @Sendable () async throws -> T) async throws -> T
     {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await body()
-            }
-            group.addTask { [weak self] in
-                try await Task.sleep(for: .seconds(seconds))
-                self?.terminateProcessForTimeout(method: method)
-                throw RPCWireError.timeout(method: method)
-            }
-            do {
-                guard let result = try await group.next() else {
+        try await withTaskCancellationHandler {
+            try await withThrowingTaskGroup(of: T.self) { group in
+                group.addTask {
+                    try await body()
+                }
+                group.addTask { [weak self] in
+                    try await Task.sleep(for: .seconds(seconds))
+                    self?.terminateProcessForTimeout(method: method)
                     throw RPCWireError.timeout(method: method)
                 }
-                group.cancelAll()
-                return result
-            } catch {
-                group.cancelAll()
-                throw error
+                do {
+                    guard let result = try await group.next() else {
+                        throw RPCWireError.timeout(method: method)
+                    }
+                    group.cancelAll()
+                    return result
+                } catch {
+                    group.cancelAll()
+                    throw error
+                }
             }
+        } onCancel: { [weak self] in
+            self?.shutdown()
         }
     }
 
     private func terminateProcessForTimeout(method: String) {
         if self.process.isRunning {
             Self.log.warning("Codex RPC timed out on `\(method)`; terminating process")
-            self.process.terminate()
+            self.shutdown()
         }
     }
 
@@ -588,9 +602,9 @@ private final class CodexRPCClient: @unchecked Sendable {
     }
 
     private func sendPayload(_ payload: [String: Any]) throws {
-        let data = try JSONSerialization.data(withJSONObject: payload)
-        self.stdinPipe.fileHandleForWriting.write(data)
-        self.stdinPipe.fileHandleForWriting.write(Data([0x0A]))
+        var data = try JSONSerialization.data(withJSONObject: payload)
+        data.append(0x0A)
+        try self.stdinPipe.fileHandleForWriting.write(contentsOf: data)
     }
 
     private func readNextMessage() async throws -> [String: Any] {
@@ -635,7 +649,6 @@ public struct UsageFetcher: Sendable {
         self.environment = environment
         self.initializeTimeoutSeconds = 8.0
         self.requestTimeoutSeconds = 3.0
-        LoginShellPathCache.shared.captureOnce()
     }
 
     init(
@@ -646,7 +659,6 @@ public struct UsageFetcher: Sendable {
         self.environment = environment
         self.initializeTimeoutSeconds = initializeTimeoutSeconds
         self.requestTimeoutSeconds = requestTimeoutSeconds
-        LoginShellPathCache.shared.captureOnce()
     }
 
     public func loadLatestUsage(keepCLISessionsAlive: Bool = false) async throws -> UsageSnapshot {
@@ -664,7 +676,7 @@ public struct UsageFetcher: Sendable {
             requestTimeoutSeconds: self.requestTimeoutSeconds)
         defer { rpc.shutdown() }
         do {
-            try await rpc.initialize(clientName: "codexbar", clientVersion: "0.5.4")
+            try await rpc.initialize(clientName: "aiplansbar", clientVersion: "0.26")
             // The app-server answers on a single stdout stream, so keep requests
             // serialized to avoid starving one reader when multiple awaiters race
             // for the same pipe.
@@ -718,7 +730,7 @@ public struct UsageFetcher: Sendable {
                 initializeTimeoutSeconds: self.initializeTimeoutSeconds,
                 requestTimeoutSeconds: self.requestTimeoutSeconds)
             defer { rpc.shutdown() }
-            try await rpc.initialize(clientName: "codexbar", clientVersion: "0.5.4")
+            try await rpc.initialize(clientName: "aiplansbar", clientVersion: "0.26")
             let limits = try await rpc.fetchRateLimits()
             let data = try JSONEncoder().encode(limits)
             return String(data: data, encoding: .utf8) ?? "<unprintable>"
@@ -910,25 +922,6 @@ extension UsageFetcher {
         guard let state = CodexReconciledState.fromCLI(
             primary: primary.map(self.makeTestingWindow),
             secondary: secondary.map(self.makeTestingWindow),
-            identity: nil)
-        else {
-            throw UsageError.noRateLimitsFound
-        }
-        return state.toUsageSnapshot()
-    }
-
-    static func _mapCodexStatusForTesting(_ status: CodexStatusSnapshot) throws -> UsageSnapshot {
-        guard let state = CodexReconciledState.fromCLI(
-            primary: self.makeTTYWindow(
-                percentLeft: status.fiveHourPercentLeft,
-                windowMinutes: 300,
-                resetsAt: status.fiveHourResetsAt,
-                resetDescription: status.fiveHourResetDescription),
-            secondary: self.makeTTYWindow(
-                percentLeft: status.weeklyPercentLeft,
-                windowMinutes: 10080,
-                resetsAt: status.weeklyResetsAt,
-                resetDescription: status.weeklyResetDescription),
             identity: nil)
         else {
             throw UsageError.noRateLimitsFound

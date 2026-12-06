@@ -1,9 +1,8 @@
-import AIPlansBarMacroSupport
 import Foundation
 
-@ProviderDescriptorRegistration
-@ProviderDescriptorDefinition
 public enum CodexProviderDescriptor {
+    public static let descriptor: ProviderDescriptor = Self.makeDescriptor()
+
     static func makeDescriptor() -> ProviderDescriptor {
         ProviderDescriptor(
             id: .codex,
@@ -21,8 +20,6 @@ public enum CodexProviderDescriptor {
                 defaultEnabled: true,
                 isPrimaryProvider: true,
                 usesAccountFallback: true,
-                browserCookieOrder: ProviderBrowserCookieDefaults.codexCookieImportOrder
-                    ?? ProviderBrowserCookieDefaults.defaultImportOrder,
                 dashboardURL: "https://chatgpt.com/codex/settings/usage",
                 statusPageURL: "https://status.openai.com/"),
             branding: ProviderBranding(
@@ -33,45 +30,26 @@ public enum CodexProviderDescriptor {
                 supportsTokenCost: true,
                 noDataMessage: self.noDataMessage),
             fetchPlan: ProviderFetchPlan(
-                sourceModes: [.auto, .web, .cli, .oauth],
+                sourceModes: [.auto, .cli, .oauth],
                 pipeline: ProviderFetchPipeline(resolveStrategies: self.resolveStrategies)),
             cli: ProviderCLIConfig(
                 name: "codex",
-                versionDetector: { _ in ProviderVersionDetector.codexVersion() }))
+                versionDetector: { ProviderVersionDetector.codexVersion() }))
     }
 
     private static func resolveStrategies(context: ProviderFetchContext) async -> [any ProviderFetchStrategy] {
         let cli = CodexCLIUsageStrategy()
         let oauth = CodexOAuthFetchStrategy()
-        let web = CodexWebDashboardStrategy()
 
-        switch context.runtime {
+        switch context.sourceMode {
+        case .oauth:
+            return [oauth]
         case .cli:
-            switch context.sourceMode {
-            case .oauth:
-                return [oauth]
-            case .web:
-                return [web]
-            case .cli:
-                return [cli]
-            case .api:
-                return []
-            case .auto:
-                return [web, cli]
-            }
-        case .app:
-            switch context.sourceMode {
-            case .oauth:
-                return [oauth]
-            case .cli:
-                return [cli]
-            case .web:
-                return [web]
-            case .api:
-                return []
-            case .auto:
-                return [oauth, cli]
-            }
+            return [cli]
+        case .api:
+            return []
+        case .auto:
+            return [oauth, cli]
         }
     }
 

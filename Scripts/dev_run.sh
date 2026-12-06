@@ -40,6 +40,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>AIPlansBar opens Terminal when you click Open Terminal &amp; login.</string>
     <key>NSHumanReadableCopyright</key><string>Dev build</string>
 </dict>
 </plist>

@@ -1,10 +1,10 @@
 import Foundation
-import SweetCookieKit
 
 // swiftformat:disable sortDeclarations
 public enum UsageProvider: String, CaseIterable, Sendable, Codable {
     case codex
     case claude
+    case gemini
 }
 
 // swiftformat:enable sortDeclarations
@@ -12,6 +12,7 @@ public enum UsageProvider: String, CaseIterable, Sendable, Codable {
 public enum IconStyle: Sendable, CaseIterable {
     case codex
     case claude
+    case gemini
     case combined
 }
 
@@ -29,7 +30,6 @@ public struct ProviderMetadata: Sendable {
     public let defaultEnabled: Bool
     public let isPrimaryProvider: Bool
     public let usesAccountFallback: Bool
-    public let browserCookieOrder: BrowserCookieImportOrder?
     public let dashboardURL: String?
     public let subscriptionDashboardURL: String?
     /// Statuspage.io base URL for incident polling (append /api/v2/status.json).
@@ -53,7 +53,6 @@ public struct ProviderMetadata: Sendable {
         defaultEnabled: Bool,
         isPrimaryProvider: Bool = false,
         usesAccountFallback: Bool = false,
-        browserCookieOrder: BrowserCookieImportOrder? = nil,
         dashboardURL: String?,
         subscriptionDashboardURL: String? = nil,
         statusPageURL: String?,
@@ -73,7 +72,6 @@ public struct ProviderMetadata: Sendable {
         self.defaultEnabled = defaultEnabled
         self.isPrimaryProvider = isPrimaryProvider
         self.usesAccountFallback = usesAccountFallback
-        self.browserCookieOrder = browserCookieOrder
         self.dashboardURL = dashboardURL
         self.subscriptionDashboardURL = subscriptionDashboardURL
         self.statusPageURL = statusPageURL
@@ -85,26 +83,5 @@ public struct ProviderMetadata: Sendable {
 public enum ProviderDefaults {
     public static var metadata: [UsageProvider: ProviderMetadata] {
         ProviderDescriptorRegistry.metadata
-    }
-}
-
-public enum ProviderBrowserCookieDefaults {
-    public static var defaultImportOrder: BrowserCookieImportOrder? {
-        #if os(macOS)
-        Browser.defaultImportOrder
-        #else
-        nil
-        #endif
-    }
-
-    /// Preserve the legacy Codex prompt behavior: prefer Safari/Chrome/Firefox before
-    /// probing additional Chromium variants that may trigger Safe Storage prompts.
-    public static var codexCookieImportOrder: BrowserCookieImportOrder? {
-        #if os(macOS)
-        let preferredPrefix: [Browser] = [.safari, .chrome, .firefox]
-        return preferredPrefix + Browser.defaultImportOrder.filter { !preferredPrefix.contains($0) }
-        #else
-        nil
-        #endif
     }
 }

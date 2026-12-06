@@ -39,27 +39,6 @@ public struct CodexReconciledState: Sendable {
             updatedAt: updatedAt)
     }
 
-    public static func fromAttachedDashboard(
-        snapshot: OpenAIDashboardSnapshot,
-        provider: UsageProvider = .codex,
-        accountEmail: String? = nil,
-        accountPlan: String? = nil) -> CodexReconciledState?
-    {
-        let resolvedEmail = accountEmail ?? snapshot.signedInEmail
-        let resolvedPlan = accountPlan ?? snapshot.accountPlan
-        let identity = ProviderIdentitySnapshot(
-            providerID: provider,
-            accountEmail: resolvedEmail,
-            accountOrganization: nil,
-            loginMethod: resolvedPlan)
-
-        return self.make(
-            primary: snapshot.primaryLimit,
-            secondary: snapshot.secondaryLimit,
-            identity: identity,
-            updatedAt: snapshot.updatedAt)
-    }
-
     public func toUsageSnapshot() -> UsageSnapshot {
         UsageSnapshot(
             primary: self.session,

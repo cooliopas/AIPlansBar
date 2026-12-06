@@ -7,60 +7,45 @@ public enum ProviderRuntime: Sendable {
 
 public enum ProviderSourceMode: String, CaseIterable, Sendable, Codable {
     case auto
-    case web
     case cli
     case oauth
     case api
-
-    public var usesWeb: Bool {
-        self == .auto || self == .web
-    }
 }
 
 public struct ProviderFetchContext: Sendable {
     public let runtime: ProviderRuntime
     public let sourceMode: ProviderSourceMode
     public let includeCredits: Bool
-    public let webTimeout: TimeInterval
-    public let webDebugDumpHTML: Bool
     public let verbose: Bool
     public let env: [String: String]
     public let settings: ProviderSettingsSnapshot?
     public let fetcher: UsageFetcher
     public let claudeFetcher: any ClaudeUsageFetching
-    public let browserDetection: BrowserDetection
 
     public init(
         runtime: ProviderRuntime,
         sourceMode: ProviderSourceMode,
         includeCredits: Bool,
-        webTimeout: TimeInterval,
-        webDebugDumpHTML: Bool,
         verbose: Bool,
         env: [String: String],
         settings: ProviderSettingsSnapshot?,
         fetcher: UsageFetcher,
-        claudeFetcher: any ClaudeUsageFetching,
-        browserDetection: BrowserDetection)
+        claudeFetcher: any ClaudeUsageFetching)
     {
         self.runtime = runtime
         self.sourceMode = sourceMode
         self.includeCredits = includeCredits
-        self.webTimeout = webTimeout
-        self.webDebugDumpHTML = webDebugDumpHTML
         self.verbose = verbose
         self.env = env
         self.settings = settings
         self.fetcher = fetcher
         self.claudeFetcher = claudeFetcher
-        self.browserDetection = browserDetection
     }
 }
 
 public struct ProviderFetchResult: Sendable {
     public let usage: UsageSnapshot
     public let credits: CreditsSnapshot?
-    public let dashboard: OpenAIDashboardSnapshot?
     public let sourceLabel: String
     public let strategyID: String
     public let strategyKind: ProviderFetchKind
@@ -68,14 +53,12 @@ public struct ProviderFetchResult: Sendable {
     public init(
         usage: UsageSnapshot,
         credits: CreditsSnapshot?,
-        dashboard: OpenAIDashboardSnapshot?,
         sourceLabel: String,
         strategyID: String,
         strategyKind: ProviderFetchKind)
     {
         self.usage = usage
         self.credits = credits
-        self.dashboard = dashboard
         self.sourceLabel = sourceLabel
         self.strategyID = strategyID
         self.strategyKind = strategyKind
@@ -119,11 +102,9 @@ public enum ProviderFetchError: LocalizedError, Sendable {
 
 public enum ProviderFetchKind: Sendable {
     case cli
-    case web
     case oauth
     case apiToken
     case localProbe
-    case webDashboard
 }
 
 public protocol ProviderFetchStrategy: Sendable {
@@ -138,13 +119,11 @@ extension ProviderFetchStrategy {
     public func makeResult(
         usage: UsageSnapshot,
         credits: CreditsSnapshot? = nil,
-        dashboard: OpenAIDashboardSnapshot? = nil,
         sourceLabel: String) -> ProviderFetchResult
     {
         ProviderFetchResult(
             usage: usage,
             credits: credits,
-            dashboard: dashboard,
             sourceLabel: sourceLabel,
             strategyID: self.id,
             strategyKind: self.kind)

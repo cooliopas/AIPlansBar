@@ -14,7 +14,7 @@ public enum SubprocessRunnerError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case let .binaryNotFound(binary):
-            return "Missing CLI '\(binary)'. Install it and restart CodexBar."
+            return "Missing CLI '\(binary)'. Install it and restart AIPlansBar."
         case let .launchFailed(details):
             return "Failed to launch process: \(details)"
         case let .timedOut(label):
@@ -105,24 +105,22 @@ public enum SubprocessRunner {
         }
     }
 
-    /// Terminates a process and its process group, escalating from SIGTERM to SIGKILL.
-    /// Returns `true` if the process was actually killed, `false` if it had already exited.
+    /// Terminates a process and its process group off the cooperative pool, escalating from SIGTERM to SIGKILL.
+    /// Returns `true` if the process was actually signalled, `false` if it had already exited.
     @discardableResult
-    private static func terminateProcess(_ process: Process, processGroup: pid_t?) -> Bool {
+    private static func terminateProcessOffPool(_ process: Process, processGroup: pid_t?) -> Bool {
         guard process.isRunning else { return false }
+        let pid = process.processIdentifier
         process.terminate()
         if let pgid = processGroup {
             kill(-pgid, SIGTERM)
         }
-        let killDeadline = Date().addingTimeInterval(0.4)
-        while process.isRunning, Date() < killDeadline {
-            usleep(50000)
-        }
-        if process.isRunning {
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.4) {
+            guard process.isRunning else { return }
             if let pgid = processGroup {
                 kill(-pgid, SIGKILL)
             }
-            kill(process.processIdentifier, SIGKILL)
+            kill(pid, SIGKILL)
         }
         return true
     }
@@ -155,7 +153,7 @@ public enum SubprocessRunner {
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
-        process.standardInput = nil
+        process.standardInput = FileHandle.nullDevice
 
         let termination = ProcessTermination()
         process.terminationHandler = { process in
@@ -183,36 +181,39 @@ public enum SubprocessRunner {
             await self.readDataOffPool(stderrPipe.fileHandleForReading)
         }
 
-        let exitCodeTask = Task<Int32, Never> {
-            await termination.wait()
-        }
-
         let killedByTimeout = KillFlag()
 
         do {
-            let exitCode = try await withThrowingTaskGroup(of: Int32.self) { group in
-                group.addTask { await exitCodeTask.value }
-                group.addTask {
-                    try await Task.sleep(for: .seconds(timeout))
-                    // Kill the process BEFORE throwing so the exit-code task can complete
-                    // and withThrowingTaskGroup can exit promptly. Only throw if we
-                    // actually killed the process; if it already exited, let the exit
-                    // code win the race naturally.
-                    guard self.terminateProcess(process, processGroup: processGroup) else {
-                        return await exitCodeTask.value
+            let exitCode = try await withTaskCancellationHandler {
+                try await withThrowingTaskGroup(of: Int32.self) { group in
+                    group.addTask {
+                        await termination.wait()
                     }
-                    killedByTimeout.set()
-                    throw SubprocessRunnerError.timedOut(label)
+                    group.addTask {
+                        try await Task.sleep(for: .seconds(timeout))
+                        // Signal the process BEFORE throwing so `termination.wait()` resolves promptly.
+                        guard self.terminateProcessOffPool(process, processGroup: processGroup) else {
+                            return await termination.wait()
+                        }
+                        killedByTimeout.set()
+                        throw SubprocessRunnerError.timedOut(label)
+                    }
+                    let code = try await group.next()!
+                    group.cancelAll()
+                    return code
                 }
-                let code = try await group.next()!
-                group.cancelAll()
-                return code
+            } onCancel: {
+                // Immediately kill child on external Task cancellation so `termination.wait()`
+                // cannot deadlock structured concurrency unwinding.
+                _ = self.terminateProcessOffPool(process, processGroup: processGroup)
             }
 
-            // Race guard: our timeout task killed the process, but the exit code
-            // arrived at group.next() before the .timedOut throw. Use the explicit
-            // flag instead of wall-clock heuristics to avoid misclassifying processes
-            // that crash or are killed externally.
+            if Task.isCancelled {
+                stdoutTask.cancel()
+                stderrTask.cancel()
+                throw CancellationError()
+            }
+
             if killedByTimeout.isSet {
                 let duration = Date().timeIntervalSince(start)
                 self.log.warning(
@@ -264,9 +265,7 @@ public enum SubprocessRunner {
                     "binary": binaryName,
                     "duration_ms": "\(Int(duration * 1000))",
                 ])
-            // Safety net: ensure the process is dead (may already be killed by timeout task).
-            self.terminateProcess(process, processGroup: processGroup)
-            exitCodeTask.cancel()
+            _ = self.terminateProcessOffPool(process, processGroup: processGroup)
             stdoutTask.cancel()
             stderrTask.cancel()
             throw error

@@ -49,10 +49,10 @@ enum ClaudeOAuthUsageFetcher {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // OAuth usage endpoint currently requires the beta header.
         request.setValue(Self.betaHeader, forHTTPHeaderField: "anthropic-beta")
-        request.setValue(Self.claudeCodeUserAgent(), forHTTPHeaderField: "User-Agent")
+        request.setValue(await Self.claudeCodeUserAgent(), forHTTPHeaderField: "User-Agent")
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await EphemeralURLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw ClaudeOAuthFetchError.invalidResponse
             }
@@ -82,15 +82,14 @@ enum ClaudeOAuthUsageFetcher {
 
     static func parseISO8601Date(_ string: String?) -> Date? {
         guard let string, !string.isEmpty else { return nil }
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: string) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: string)
+        let fractionalStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let plainStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: false)
+        return (try? fractionalStyle.parse(string)) ?? (try? plainStyle.parse(string))
     }
 
-    private static func claudeCodeUserAgent() -> String {
-        self.claudeCodeUserAgent(versionString: ProviderVersionDetector.claudeVersion())
+    private static func claudeCodeUserAgent() async -> String {
+        let version = await ProviderVersionDetector.claudeVersionAsync()
+        return self.claudeCodeUserAgent(versionString: version)
     }
 
     private static func claudeCodeUserAgent(versionString: String?) -> String {
